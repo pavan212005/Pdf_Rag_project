@@ -1,8 +1,7 @@
 
-import json
-import numpy as np
 from pathlib import Path
 import sys
+import chromadb
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 sys.path.append(str(PROJECT_ROOT))
@@ -12,20 +11,48 @@ from step4_embeddings.embeddings import generate_embeddings
 from app.pdf_loader import extract_text_from_pdf
 
 
+# Create persistent ChromaDB client
+storage_folder = PROJECT_ROOT / "vector_store" / "chroma_db"
+storage_folder.mkdir(parents=True, exist_ok=True)
+
+client = chromadb.PersistentClient(
+    path=str(storage_folder)
+)
+
+# Create or access collection
+collection = client.get_or_create_collection(
+    name="global_warming",
+    metadata={"hnsw:space": "cosine"}
+)
+
+
 def save_embeddings(chunks, embeddings):
 
-    storage_folder = PROJECT_ROOT / "vector_store"
-    storage_folder.mkdir(exist_ok=True)
+    ids = []
+    documents = []
+    metadatas = []
 
-    # Save numerical vectors
-    np.save(storage_folder / "embeddings.npy", embeddings)
+    for chunk in chunks:
 
-    # Save original text and metadata
-    with open(storage_folder / "chunks.json", "w", encoding="utf-8") as file:
-        json.dump(chunks, file, indent=4, ensure_ascii=False)
+        ids.append(str(chunk["chunk_id"]))
+        documents.append(chunk["text"])
 
-    print("Embeddings saved successfully!")
-    print("Chunks saved successfully!")
+        metadatas.append({
+            "chunk_id": int(chunk["chunk_id"]),
+            "page": int(chunk["page"])
+        })
+
+    # Insert records into ChromaDB
+    collection.upsert(
+        ids=ids,
+        embeddings=embeddings.tolist(),
+        documents=documents,
+        metadatas=metadatas
+    )
+
+    print("Embeddings saved successfully in ChromaDB!")
+    print("Documents saved successfully!")
+    print("Total records:", collection.count())
 
 
 if __name__ == "__main__":
@@ -33,13 +60,17 @@ if __name__ == "__main__":
     pdf_path = PROJECT_ROOT / "documents" / "globalWarming.pdf"
 
     # Step 1: Extract PDF text
+    print("Extracting PDF text...")
     pages = extract_text_from_pdf(pdf_path)
 
     # Step 2: Create chunks
+    print("Creating chunks...")
     chunks = create_chunks(pages)
 
     # Step 3: Generate embeddings
+    print("Generating embeddings...")
     embeddings = generate_embeddings(chunks)
 
-    # Step 4: Save embeddings and chunks
+    # Step 4: Store in ChromaDB
+    print("Saving data in ChromaDB...")
     save_embeddings(chunks, embeddings)

@@ -1,53 +1,61 @@
 
-import json
-import numpy as np
 from pathlib import Path
 import sys
+import chromadb
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 sys.path.append(str(PROJECT_ROOT))
 
 from sentence_transformers import SentenceTransformer
 
+
 # Load embedding model
 model = SentenceTransformer("all-MiniLM-L6-v2")
 
 
+# Connect to existing ChromaDB
+storage_folder = PROJECT_ROOT / "vector_store" / "chroma_db"
+
+client = chromadb.PersistentClient(
+    path=str(storage_folder)
+)
+
+collection = client.get_collection(
+    name="global_warming"
+)
+
+
 def semantic_search(question, top_k=3):
 
-    storage_folder = PROJECT_ROOT / "vector_store"
-
-    # Load saved embeddings
-    embeddings = np.load(storage_folder / "embeddings.npy")
-
-    # Load saved text chunks
-    with open(storage_folder / "chunks.json", "r", encoding="utf-8") as file:
-        chunks = json.load(file)
-
-    # Convert question into an embedding
+    # Step 1: Convert question into embedding
     question_embedding = model.encode(
         [question],
         convert_to_numpy=True,
         normalize_embeddings=True
     )
 
-    # Calculate similarity scores
-    scores = np.dot(embeddings, question_embedding[0])
+    # Step 2: Search ChromaDB
+    results = collection.query(
+        query_embeddings=question_embedding.tolist(),
+        n_results=min(top_k, collection.count()),
+        include=["documents", "metadatas", "distances"]
+    )
 
-    # Get top matching chunks
-    top_indices = np.argsort(scores)[::-1][:top_k]
+    # Step 3: Prepare search results
+    output = []
 
-    results = []
+    for i in range(len(results["ids"][0])):
 
-    for index in top_indices:
-        results.append({
-            "chunk_id": chunks[index]["chunk_id"],
-            "page": chunks[index]["page"],
-            "score": float(scores[index]),
-            "text": chunks[index]["text"]
+        distance = results["distances"][0][i]
+
+        output.append({
+            "chunk_id": results["metadatas"][0][i]["chunk_id"],
+            "page": results["metadatas"][0][i]["page"],
+            "score": float(1 - distance),
+            "text": results["documents"][0][i]
         })
 
-    return results
+    return output
 
 
 if __name__ == "__main__":
@@ -56,9 +64,10 @@ if __name__ == "__main__":
 
     results = semantic_search(question)
 
-    print("\n===== SEARCH RESULTS =====")
+    print("\n===== CHROMADB SEARCH RESULTS =====")
 
     for result in results:
+
         print("\nChunk ID:", result["chunk_id"])
         print("Page:", result["page"])
         print("Similarity Score:", round(result["score"], 4))
